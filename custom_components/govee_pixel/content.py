@@ -439,22 +439,23 @@ def options_schema(kind: str) -> vol.Schema:
     return vol.All(schema, CHECKS[kind]) if kind in CHECKS else schema
 
 
-Render = Callable[[int, int], list[payload.Frame]]
+Render = Callable[[tuple[int, int], int], list[payload.Frame]]
 
 
 @dataclass
 class Prepared:
-    render: Render  # (matrix size, most frames the light takes) -> frames (blocking, run in the executor)
+    render: Render  # ((width, height), most frames the light takes) -> frames (blocking, run in the executor)
     background: tuple[int, int, int]
     label: str
     source: bytes | None = None  # original file, for sending a GIF unchanged when possible
 
 
 def _generated(render: Callable[[int], animations.Frames]) -> Render:
-    """Adapt a 32x32 animation renderer (given the most frames the light takes) to the target matrix size."""
-    def run(size: int, max_frames: int) -> list[payload.Frame]:
+    """Adapt a 32x32 animation renderer (given the most frames the light takes) to the target matrix (width, height),
+    centred when the matrix isn't square."""
+    def run(size: tuple[int, int], max_frames: int) -> list[payload.Frame]:
         images, ms = render(max_frames)
-        return payload.frames_from_images(((im, ms) for im in images), size=size, fit=payload.FIT_STRETCH,
+        return payload.frames_from_images(((im, ms) for im in images), size=size, fit=payload.FIT_CONTAIN,
                                           resample="nearest", max_frames=max_frames)
     return run
 
@@ -556,10 +557,17 @@ async def _prepare_weather(hass: HomeAssistant, data: dict) -> Prepared:
 async def _prepare_text(hass: HomeAssistant, data: dict) -> Prepared:
     color = tuple(data[ATTR_COLOR]) if ATTR_COLOR in data else None
     background = tuple(data[ATTR_BACKGROUND])
-    return Prepared(_generated(lambda max_frames: animations.scrolling_text(
-        data[ATTR_MESSAGE], color, background, data[ATTR_SIZE] == "large", data[ATTR_FRAME_DURATION], max_frames,
-        data.get(ATTR_COLOR_EFFECT), data[ATTR_MOTION], data[ATTR_SPARKLES])),
-        background, f"text {data[ATTR_MESSAGE]!r}")
+
+    def render(size: tuple[int, int], max_frames: int) -> list[payload.Frame]:
+        # Drawn 32 high at the panel's own proportions, so text uses the whole of a wide panel.
+        images, ms = animations.scrolling_text(
+            data[ATTR_MESSAGE], color, background, data[ATTR_SIZE] == "large", data[ATTR_FRAME_DURATION], max_frames,
+            data.get(ATTR_COLOR_EFFECT), data[ATTR_MOTION], data[ATTR_SPARKLES],
+            panel_w=round(animations.W * size[0] / size[1]))
+        return payload.frames_from_images(((im, ms) for im in images), size=size, fit=payload.FIT_STRETCH,
+                                          resample="nearest", max_frames=max_frames)
+
+    return Prepared(render, background, f"text {data[ATTR_MESSAGE]!r}")
 
 
 async def _prepare_calendar(hass: HomeAssistant, data: dict) -> Prepared:
@@ -620,11 +628,12 @@ async def _prepare_now_playing(hass: HomeAssistant, data: dict) -> Prepared:
     caption = " - ".join(x for x in (title, artist) if x).upper()
     color = tuple(data[ATTR_COLOR]) if data.get(ATTR_COLOR) else (255, 255, 255)
 
-    def render(size: int, _max_frames: int) -> list[payload.Frame]:
+    def render(size: tuple[int, int], _max_frames: int) -> list[payload.Frame]:
         cover = None
         if art:
             try:
-                cover = payload.frames_from_image(art, size=size, fit=payload.FIT_COVER, max_frames=1)[0].image
+                cover = payload.frames_from_image(art, size=size, fit=payload.FIT_CONTAIN if size[0] != size[1] else payload.FIT_COVER,
+                                                  max_frames=1)[0].image
             except (OSError, ValueError) as err:  # unreadable artwork: show the track without it, never a stale one
                 _LOGGER.debug("Artwork for %s unreadable: %s", entity_id, err)
         return [payload.Frame(im, ms) for im, ms in animations.now_playing(cover, caption, color, size)]

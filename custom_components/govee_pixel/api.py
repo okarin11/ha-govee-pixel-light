@@ -14,6 +14,8 @@ APP_HOST = "https://app2.govee.com"
 APP_VERSION = "7.7.02"
 # goodsType 285/286 = "H663X" in the app; the H8630 Gaming Pixel Light is 285.
 SUPPORTED_GOODS_TYPES = (285, 286)
+# Panels that are not square: model -> (width, height).
+MATRIX_SIZES = {"H6631": (52, 32)}
 
 
 class GoveeError(Exception):
@@ -123,9 +125,10 @@ class GoveeApi:
                 settings = json.loads(settings)
             ic = int(settings.get("ic") or 1024)
             side = int(ic ** 0.5) if int(ic ** 0.5) ** 2 == ic else 32
+            width, height = MATRIX_SIZES.get(dev["sku"], (side, side))
             out.append(PixelDevice(
                 device=dev["device"], sku=dev["sku"], name=dev.get("deviceName") or dev["sku"],
-                topic=settings["topic"], width=side, height=side,
+                topic=settings["topic"], width=width, height=height,
                 sw_version=settings.get("wifiSoftVersion") or dev.get("versionSoft", ""),
                 hw_version=settings.get("wifiHardVersion") or dev.get("versionHard", ""),
             ))

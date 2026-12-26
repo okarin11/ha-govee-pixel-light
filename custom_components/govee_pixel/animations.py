@@ -16,14 +16,15 @@ Frames = tuple[list[Image.Image], int]
 # ---------- drawing helpers ----------
 
 
-def canvas(bg=(0, 0, 0)):
-    im = Image.new("RGB", (W, W), tuple(bg))
+def canvas(bg=(0, 0, 0), width=W):
+    im = Image.new("RGB", (width, W), tuple(bg))
     return im, ImageDraw.Draw(im)
 
 
 def px(d, x, y, c):
     x, y = int(round(x)), int(round(y))
-    if 0 <= x < W and 0 <= y < W:
+    w, h = d.im.size
+    if 0 <= x < w and 0 <= y < h:
         d.point((x, y), fill=c)
 
 
@@ -636,7 +637,7 @@ def sparkle(d, x, y, size, c):
             px(d, x + dx, y + dy, c if r == 1 else dim(c, 0.5))
 
 
-def _sparkles(d, t_ms, bands, n=6, loop_ms=None):
+def _sparkles(d, t_ms, bands, n=6, loop_ms=None, panel_w=W):
     """n sparkles twinkling at places that change every life, in the given row bands (y0, y1).
     With loop_ms, the sparkles repeat after that long so the animation loops seamlessly."""
     rows = [y for y0, y1 in bands for y in range(y0, y1 + 1)]
@@ -651,12 +652,12 @@ def _sparkles(d, t_ms, bands, n=6, loop_ms=None):
         if size < 0:
             continue
         h = _mix(k, life)
-        sparkle(d, 1 + h % (W - 2), rows[(h >> 8) % len(rows)], size, SPARKLE_COLORS[(h >> 16) % len(SPARKLE_COLORS)])
+        sparkle(d, 1 + h % (panel_w - 2), rows[(h >> 8) % len(rows)], size, SPARKLE_COLORS[(h >> 16) % len(SPARKLE_COLORS)])
 
 
 def scrolling_text(message: str, color=None, background=(0, 0, 0), large: bool = True,
                    frame_ms: int = 50, max_frames: int = 100, color_effect: str | None = None,
-                   motion: str = "none", sparkles: bool = False) -> Frames:
+                   motion: str = "none", sparkles: bool = False, panel_w: int = W) -> Frames:
     """Text centred if it fits, otherwise scrolled right-to-left one pixel every frame_ms (in bigger steps
     when that would take more than max_frames frames).
 
@@ -673,16 +674,16 @@ def scrolling_text(message: str, color=None, background=(0, 0, 0), large: bool =
     amp = 3 if large else 2
     bands = [(1, y - amp - 2), (y + 5 * scale + amp + 1, W - 2)]
 
-    if width <= W:
-        x0, step = (W - width) // 2, 0
+    if width <= panel_w:
+        x0, step = (panel_w - width) // 2, 0
         if effect == "none" and motion == "none" and not sparkles:
-            im, d = canvas(background)
+            im, d = canvas(background, panel_w)
             text(d, message, x0, y, color, scale=scale)
             return [im], 1000
         n = max(8, min(max_frames, round(TEXT_LOOP_MS / max(frame_ms, MIN_FRAME_MS))))
         ms, loop_ms = TEXT_LOOP_MS / n, TEXT_LOOP_MS
     else:
-        x0, travel = W, width + W
+        x0, travel = panel_w, width + panel_w
         step = max(1, math.ceil(travel / max_frames), math.ceil(MIN_FRAME_MS / frame_ms))
         n, ms, loop_ms = math.ceil(travel / step), step * frame_ms, None
 
@@ -702,23 +703,26 @@ def scrolling_text(message: str, color=None, background=(0, 0, 0), large: bool =
             dy = (lambda i, p=phase: round((amp - 1) * math.sin(2 * p - i * 0.9)))
         else:
             dy = None
-        im, d = canvas(background)
+        im, d = canvas(background, panel_w)
         if sparkles:
-            _sparkles(d, t_ms, bands, loop_ms=loop_ms)
+            _sparkles(d, t_ms, bands, loop_ms=loop_ms, panel_w=panel_w)
         text(d, message, x0 - k * step, y, col, scale=scale, dy=dy)
         frames.append(im)
     return frames, round(ms)
 
 
 def now_playing(cover: Image.Image | None, caption: str, color=(255, 255, 255),
-                size: int = W) -> list[tuple[Image.Image, int]]:
+                size: tuple[int, int] = (W, W)) -> list[tuple[Image.Image, int]]:
     """Album art (or a note) with the caption scrolling in a dark band along the bottom."""
-    base = cover.convert("RGB") if cover is not None else _note()
-    band_y = size - 7
+    panel_w, panel_h = size
+    base = Image.new("RGB", size)
+    art = cover.convert("RGB") if cover is not None else _note()
+    base.paste(art, ((panel_w - art.width) // 2, (panel_h - art.height) // 2))
+    band_y = panel_h - 7
     shaded = base.copy()
     sd = ImageDraw.Draw(shaded)
-    for y in range(band_y, size):
-        for x in range(size):
+    for y in range(band_y, panel_h):
+        for x in range(panel_w):
             r, g, b = shaded.getpixel((x, y))
             sd.point((x, y), (r // 5, g // 5, b // 5))
     caption = caption.strip()
@@ -726,16 +730,16 @@ def now_playing(cover: Image.Image | None, caption: str, color=(255, 255, 255),
         return [(base, 1000)]
     width = text_w(caption)
     frames = [(base, 2500)]  # the art on its own first
-    if width <= size:
+    if width <= panel_w:
         im = shaded.copy()
-        text(ImageDraw.Draw(im), caption, (size - width) // 2, band_y + 1, tuple(color))
+        text(ImageDraw.Draw(im), caption, (panel_w - width) // 2, band_y + 1, tuple(color))
         frames.append((im, 4000))
         return frames
-    travel = width + size
+    travel = width + panel_w
     step = max(1, math.ceil(travel / 95))
     for t in range(0, travel, step):
         im = shaded.copy()
-        text(ImageDraw.Draw(im), caption, size - t, band_y + 1, tuple(color))
+        text(ImageDraw.Draw(im), caption, panel_w - t, band_y + 1, tuple(color))
         frames.append((im, 80 * step))
     return frames
 
