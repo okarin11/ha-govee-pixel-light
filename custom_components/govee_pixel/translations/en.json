@@ -351,6 +351,10 @@
           "name": "Image or camera entity",
           "description": "Use the current picture of an image or camera entity."
         },
+        "image_data": {
+          "name": "Image data",
+          "description": "The picture or GIF itself, base64-encoded. For apps that send pictures through the API or a webhook."
+        },
         "fit": {
           "name": "Fit",
           "description": "How to fit non-square images onto the 32x32 matrix."

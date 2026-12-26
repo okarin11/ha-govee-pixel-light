@@ -7,6 +7,7 @@ redrawn with fresh data every time they come round.
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import math
 from collections.abc import Callable
@@ -26,7 +27,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from . import animations, payload
 from .const import (
     ATTR_ANIMATION, ATTR_BACKGROUND, ATTR_COLOR, ATTR_COLOR_EFFECT, ATTR_CONDITION, ATTR_FIT, ATTR_FORECAST,
-    ATTR_FRAME_DURATION, ATTR_IMAGE_ENTITY, ATTR_IMAGE_PATH, ATTR_IMAGE_URL, ATTR_MAX_FRAMES, ATTR_MESSAGE, ATTR_MOTION,
+    ATTR_FRAME_DURATION, ATTR_IMAGE_DATA, ATTR_IMAGE_ENTITY, ATTR_IMAGE_PATH, ATTR_IMAGE_URL, ATTR_MAX_FRAMES,
+    ATTR_MESSAGE, ATTR_MOTION,
     ATTR_RESAMPLE, ATTR_SIZE, ATTR_SPARKLES, ATTR_TEMPERATURE, ATTR_TEMPERATURE_UNIT, ATTR_WEATHER_BACKGROUND,
     ATTR_WEATHER_ENTITY, MAX_SOURCE_BYTES,
 )
@@ -68,6 +70,7 @@ IMAGE_OPTIONS = {
     vol.Exclusive(ATTR_IMAGE_PATH, "source"): cv.string,
     vol.Exclusive(ATTR_IMAGE_URL, "source"): cv.url,
     vol.Exclusive(ATTR_IMAGE_ENTITY, "source"): cv.entity_id,
+    vol.Exclusive(ATTR_IMAGE_DATA, "source"): cv.string,
     vol.Optional(ATTR_FIT, default=payload.FIT_CONTAIN): vol.In(
         [payload.FIT_CONTAIN, payload.FIT_COVER, payload.FIT_STRETCH]),
     vol.Optional(ATTR_RESAMPLE, default="lanczos"): vol.In(list(payload.RESAMPLE)),
@@ -416,8 +419,8 @@ async def async_card(hass: HomeAssistant, kind: str, data: dict) -> dict:
 
 
 def _check_image(data: dict) -> dict:
-    if not any(k in data for k in (ATTR_IMAGE_PATH, ATTR_IMAGE_URL, ATTR_IMAGE_ENTITY)):
-        raise vol.Invalid("give one of image_path, image_url or image_entity")
+    if not any(k in data for k in (ATTR_IMAGE_PATH, ATTR_IMAGE_URL, ATTR_IMAGE_ENTITY, ATTR_IMAGE_DATA)):
+        raise vol.Invalid("give one of image_path, image_url, image_entity or image_data")
     return data
 
 
@@ -471,6 +474,14 @@ async def _read_body(resp: aiohttp.ClientResponse, limit: int) -> bytes:
 
 
 async def _load_image(hass: HomeAssistant, data: dict) -> bytes:
+    if encoded := data.get(ATTR_IMAGE_DATA):
+        try:
+            body = base64.b64decode(encoded, validate=True)
+        except ValueError as err:
+            raise ServiceValidationError("image_data is not valid base64") from err
+        if len(body) > MAX_SOURCE_BYTES:
+            raise ServiceValidationError(f"image_data is larger than {MAX_SOURCE_BYTES} bytes")
+        return body
     if path := data.get(ATTR_IMAGE_PATH):
         if not hass.config.is_allowed_path(path):
             raise ServiceValidationError(
@@ -503,7 +514,7 @@ async def _load_image(hass: HomeAssistant, data: dict) -> bytes:
 async def _prepare_image(hass: HomeAssistant, data: dict) -> Prepared:
     source = await _load_image(hass, data)
     background = tuple(data[ATTR_BACKGROUND])
-    label = data.get(ATTR_IMAGE_PATH) or data.get(ATTR_IMAGE_URL) or data.get(ATTR_IMAGE_ENTITY)
+    label = data.get(ATTR_IMAGE_PATH) or data.get(ATTR_IMAGE_URL) or data.get(ATTR_IMAGE_ENTITY) or "data"
     untouched = ATTR_FRAME_DURATION not in data and data[ATTR_MAX_FRAMES] == payload.MAX_FRAMES
     return Prepared(lambda size, _max_frames: payload.frames_from_image(
         source, size=size, fit=data[ATTR_FIT], resample=data[ATTR_RESAMPLE], background=background,

@@ -28,6 +28,10 @@ show_image:
           domain:
             - image
             - camera
+    image_data:
+      selector:
+        text:
+          multiline: true
     fit:
       default: contain
       selector:
